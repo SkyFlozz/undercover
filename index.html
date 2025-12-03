@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Undercover Online</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #1a1a1a; color: #ecf0f1; text-align: center; padding: 20px; }
+        .container { max-width: 600px; margin: 0 auto; background: #2c3e50; padding: 30px; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.5); }
+        
+        h1 { color: #e74c3c; margin-bottom: 5px; }
+        h2 { border-bottom: 1px solid #555; padding-bottom: 10px; }
+        
+        input { padding: 12px; width: 70%; border-radius: 5px; border: none; font-size: 16px; text-align: center;}
+        
+        button { padding: 12px 25px; cursor: pointer; border: none; border-radius: 8px; font-weight: bold; margin-top: 15px; font-size: 16px; transition: 0.2s; }
+        .btn-green { background: #27ae60; color: white; }
+        .btn-green:hover { background: #2ecc71; }
+        .btn-red { background: #c0392b; color: white; width: 100%; margin: 5px 0; }
+        .btn-red:hover { background: #e74c3c; }
+        .btn-blue { background: #2980b9; color: white; }
+        
+        ul { list-style: none; padding: 0; }
+        li { background: #34495e; margin: 5px; padding: 10px; border-radius: 5px; }
+        
+        /* Les différents écrans */
+        #lobbyScreen, #gameScreen, #voteScreen, #resultScreen { display: none; }
+        
+        .secret-word { font-size: 2.5em; color: #f1c40f; margin: 20px 0; font-weight: bold; border: 2px dashed #f1c40f; padding: 20px; background: #222; }
+        
+        .status-bar { background: #222; padding: 10px; margin-top: 20px; border-radius: 5px; color: #aaa; font-style: italic; }
+        
+        .winner-text { font-size: 2em; font-weight: bold; color: #2ecc71; margin-top: 20px;}
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🕵️ Undercover</h1>
+    <p style="font-size: 0.9em; color: #bdc3c7;">Jeu multijoueur</p>
+
+    <div id="loginScreen">
+        <input type="text" id="username" placeholder="Entre ton pseudo..." maxlength="12" />
+        <br>
+        <button class="btn-green" onclick="joinGame()">Rejoindre le salon</button>
+    </div>
+
+    <div id="lobbyScreen">
+        <h2>Salon d'attente</h2>
+        <ul id="playerList"></ul>
+        <button class="btn-green" onclick="startGame()">LANCER LA PARTIE</button>
+        <div id="statusMsg" class="status-bar">En attente de joueurs...</div>
+    </div>
+
+    <div id="gameScreen">
+        <h2>TON MOT SECRET</h2>
+        <div id="myWord" class="secret-word">...</div>
+        <p>Débattez ! Qui a un mot différent ?</p>
+        <button class="btn-blue" onclick="startVote()">🚨 Passer au vote 🚨</button>
+        <div id="gameStatusMsg" class="status-bar"></div>
+    </div>
+
+    <div id="voteScreen">
+        <h2>VOTE FINAL</h2>
+        <p>Clique sur le joueur à éliminer :</p>
+        <div id="voteButtonsList"></div>
+        <div id="voteStatusMsg" class="status-bar">En attente des votes...</div>
+    </div>
+
+    <div id="resultScreen">
+        <h2>RÉSULTATS</h2>
+        <div id="winnerDisplay" class="winner-text"></div>
+        <p id="resultMessage"></p>
+        <div style="background: #222; padding: 15px; border-radius: 5px; text-align: left; font-size: 0.9em;" id="detailsDisplay"></div>
+        <button class="btn-green" onclick="resetGame()">Rejouer</button>
+    </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+    const socket = io();
+    let myId = "";
+
+    // --- ACTIONS JOUEUR ---
+    function joinGame() {
+        const name = document.getElementById('username').value;
+        if(name) {
+            socket.emit('joinGame', name);
+            document.getElementById('loginScreen').style.display = 'none';
+            document.getElementById('lobbyScreen').style.display = 'block';
+        }
+    }
+
+    function startGame() { socket.emit('startGame'); }
+    
+    function startVote() { socket.emit('startVotePhase'); }
+
+    function submitVote(targetId) {
+        // Cache les boutons après le vote pour éviter le spam
+        document.getElementById('voteButtonsList').innerHTML = "<p>Vote envoyé ! En attente des autres...</p>";
+        socket.emit('submitVote', targetId);
+    }
+
+    function resetGame() { socket.emit('resetGame'); }
+
+    // --- RECEPTION DU SERVEUR ---
+    
+    // Mise à jour liste des joueurs
+    socket.on('updatePlayerList', (players) => {
+        const list = document.getElementById('playerList');
+        list.innerHTML = "";
+        players.forEach(p => {
+            const li = document.createElement('li');
+            li.innerText = "👤 " + p.name;
+            list.appendChild(li);
+        });
+    });
+
+    // Début de partie (Affiche le mot)
+    socket.on('gameStarted', (data) => {
+        showScreen('gameScreen');
+        document.getElementById('myWord').innerText = data.word;
+    });
+
+    // Affichage de l'écran de vote
+    socket.on('showVoteScreen', (players) => {
+        showScreen('voteScreen');
+        const container = document.getElementById('voteButtonsList');
+        container.innerHTML = "";
+        
+        players.forEach(p => {
+            // On crée un bouton pour chaque joueur (sauf soi-même si on veut, mais ici on permet tout)
+            const btn = document.createElement('button');
+            btn.className = "btn-red";
+            btn.innerText = "Voter contre " + p.name;
+            btn.onclick = () => submitVote(p.id);
+            container.appendChild(btn);
+        });
+    });
+
+    // Fin de partie
+    socket.on('gameOver', (data) => {
+        showScreen('resultScreen');
+        document.getElementById('winnerDisplay').innerText = "Vainqueurs : " + data.winner;
+        document.getElementById('resultMessage').innerText = data.message;
+        document.getElementById('detailsDisplay').innerHTML = data.details;
+    });
+
+    // Retour au lobby
+    socket.on('resetView', () => {
+        showScreen('lobbyScreen');
+        document.getElementById('statusMsg').innerText = "Nouvelle partie !";
+    });
+
+    // Messages d'info
+    socket.on('gameStatus', (msg) => {
+        document.getElementById('statusMsg').innerText = msg;
+        document.getElementById('gameStatusMsg').innerText = msg;
+        document.getElementById('voteStatusMsg').innerText = msg;
+    });
+
+    socket.on('errorMsg', (msg) => alert(msg));
+
+    // Utilitaire pour changer d'écran
+    function showScreen(id) {
+        ['loginScreen', 'lobbyScreen', 'gameScreen', 'voteScreen', 'resultScreen'].forEach(s => {
+            document.getElementById(s).style.display = 'none';
+        });
+        document.getElementById(id).style.display = 'block';
+    }
+</script>
+
+</body>
+</html>
